@@ -1,0 +1,23 @@
+{
+  "name": "DFWConv — Analyseur WhatsApp",
+  "short_name": "DFWConv",
+  "description": "Analyseur de conversations WhatsApp 100% local : chat moderne avec médias, 50+ statistiques, heatmap GitHub, Pouls & Ères, ADN, Wrapped PNG et studio IA optionnel.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#09120c",
+  "theme_color": "#25D366",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icon-monochrome.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "monochrome"
+    }
+  ]
+}

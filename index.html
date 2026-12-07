@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html
+  lang="fr"
+  data-dfws-app="dfwconv"
+  data-dfws-default-style="liquid-glass"
+  data-dfws-default-preset="ipa"
+  data-dfws-default-accent="#25D366"
+>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#09120c">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="description" content="DFWConv — Analyseur WhatsApp 100% local : chat moderne avec médias, 50+ stats, heatmap GitHub, Pouls & Ères, ADN, Wrapped PNG et studio IA optionnel.">
+  <title>DFWConv — Analyseur de conversations WhatsApp</title>
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="manifest" href="./manifest.json">
+  <script src="./dfws-core/js/dfws-bootstrap.js"></script>
+  <link rel="stylesheet" href="./dfws-core/css/dfws-core.css">
+  <link rel="stylesheet" href="./css/app.css">
+</head>
+<body class="dfws-app">
+  <div id="topbar-mount"></div>
+
+  <main class="dfws-main">
+    <!-- Welcome / Import Screen (shown when no conversation loaded) -->
+    <section id="conv-welcome" class="conv-welcome-wrap">
+      <article class="dfws-card conv-hero-card">
+        <div class="dfws-card-header">
+          <h1 class="dfws-card-title conv-hero-title">Analyser un chat WhatsApp</h1>
+          <span class="dfws-badge dfws-badge--success dfws-badge--dot">100% Local</span>
+        </div>
+        <div class="dfws-card-body conv-stack">
+          <div class="conv-dropzone" id="conv-dropzone" tabindex="0" role="button" aria-label="Déposer ou sélectionner un fichier WhatsApp .zip ou .txt">
+            <div class="conv-dropzone-icon" aria-hidden="true">💬</div>
+            <div class="conv-dropzone-text">
+              <strong>Déposez votre export WhatsApp</strong>
+              <span><code>.zip</code> avec médias ou <code>.txt</code></span>
+            </div>
+            <div class="conv-row conv-dropzone-btns">
+              <button type="button" class="dfws-btn dfws-btn--primary" id="conv-pick-files">📁 .zip / .txt</button>
+              <button type="button" class="dfws-btn dfws-btn--secondary" id="conv-pick-folder">📂 Dossier</button>
+              <button type="button" class="dfws-btn dfws-btn--ghost" id="conv-paste-btn">📋 Coller</button>
+            </div>
+          </div>
+
+          <div class="conv-demo-bar">
+            <span class="conv-label-inline">Démo :</span>
+            <button type="button" class="dfws-btn dfws-btn--secondary dfws-btn--sm" id="conv-demo-duo">Camille &amp; Léo</button>
+            <button type="button" class="dfws-btn dfws-btn--secondary dfws-btn--sm" id="conv-demo-group">Team Vendredi</button>
+            <span class="conv-muted-xs conv-export-hint">Export WhatsApp : Discussion → ⋮ → Plus → Exporter la discussion</span>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <!-- Hidden file inputs -->
+    <input type="file" id="conv-file-input" multiple accept=".zip,.txt,image/*,video/*,audio/*,.webp,.opus,.pdf" hidden>
+    <input type="file" id="conv-folder-input" webkitdirectory directory multiple hidden>
+
+    <!-- Workspace Views -->
+    <section id="view-stats" class="conv-view" hidden></section>
+    <section id="view-chat" class="conv-view" hidden></section>
+    <section id="view-lab" class="conv-view" hidden></section>
+    <section id="view-ai" class="conv-view" hidden></section>
+    <section id="view-appearance" class="conv-view" hidden>
+      <div class="conv-stack">
+        <section class="dfws-card">
+          <div class="dfws-card-header">
+            <div>
+              <span class="dfws-card-eyebrow">DFWS-Core Design System</span>
+              <h1 class="dfws-card-title">Apparence &amp; Synchronisation DFWApps</h1>
+            </div>
+            <span class="dfws-badge dfws-badge--accent">5 Styles · 14+ Presets</span>
+          </div>
+          <div class="dfws-card-body">
+            <div id="dfws-settings-mount"></div>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <div id="bottombar-mount"></div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

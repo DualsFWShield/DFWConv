@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="dfws-base-dfwblur" x1="0" y1="0" x2="0" y2="1" gradientTransform="rotate(15 0.5 0.5)">
+      <stop offset="0%" stop-color="#1A1D24" />
+      <stop offset="100%" stop-color="#111318" />
+    </linearGradient>
+    <linearGradient id="dfws-bevel-dfwblur" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.08" />
+      <stop offset="32%" stop-color="#FFFFFF" stop-opacity="0.02" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+    <filter id="dfws-fg-shadow-dfwblur" x="-20%" y="-20%" width="140%" height="145%">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#000000" flood-opacity="0.28" />
+    </filter>
+        <linearGradient id="bl-back" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F7AF31" />
+      <stop offset="100%" stop-color="#D98B14" />
+    </linearGradient>
+    <linearGradient id="bl-front" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFF4DF" />
+      <stop offset="100%" stop-color="#F7D59C" />
+    </linearGradient>
+  </defs>
+  <!-- Layer 1: Matte Graphite Squircle Base + 2px 8% Top Bevel -->
+  <path d="M 256,12 H 768 C 940,12 1012,84 1012,256 V 768 C 1012,940 940,1012 768,1012 H 256 C 84,1012 12,940 12,768 V 256 C 12,84 84,12 256,12 Z" fill="url(#dfws-base-dfwblur)" stroke="url(#dfws-bevel-dfwblur)" stroke-width="2" />
+  <!-- Layer 2: Symbol Back Plane (10% satin gradient, zero neon stroke) -->
+  <g>
+        <rect x="260" y="294" width="388" height="340" rx="56" fill="url(#bl-back)" />
+    <circle cx="386" cy="408" r="44" fill="#FFF3D6" fill-opacity="0.72" />
+  </g>
+  <!-- Layer 3: Symbol Foreground Plane (2.5D overlap + soft shadow dy=+8 blur=16 28% black + 12% top highlight) -->
+  <g filter="url(#dfws-fg-shadow-dfwblur)">
+        <rect x="444" y="424" width="320" height="316" rx="56" fill="url(#bl-front)" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="2" />
+    <g fill="#D98B14" fill-opacity="0.85">
+      <rect x="498" y="482" width="58" height="58" rx="12" />
+      <rect x="574" y="482" width="58" height="58" rx="12" fill-opacity="0.45" />
+      <rect x="650" y="482" width="58" height="58" rx="12" />
+      <rect x="498" y="558" width="58" height="58" rx="12" fill-opacity="0.45" />
+      <rect x="574" y="558" width="58" height="58" rx="12" />
+      <rect x="650" y="558" width="58" height="58" rx="12" fill-opacity="0.45" />
+      <rect x="498" y="634" width="58" height="58" rx="12" />
+      <rect x="574" y="634" width="58" height="58" rx="12" fill-opacity="0.45" />
+      <rect x="650" y="634" width="58" height="58" rx="12" />
+    </g>
+  </g>
+</svg>
