@@ -21,6 +21,7 @@ const RE_EDITED_SUFFIX = /\s*<(?:Ce message a été modifié|This message was ed
 const RE_CALL = /^(?:Appel vocal manqué|Appel vidéo manqué|Appel vocal|Appel vidéo|Missed voice call|Missed video call|Voice call|Video call)\b/i;
 const RE_POLL = /^(?:SONDAGE\s*:|POLL\s*:)/i;
 const RE_LOCATION = /(?:maps\.google\.com|maps\.apple\.com|localisation en direct|live location shared|location:\s*https?:)/i;
+const RE_BOT_AUTHOR = /^(?:meta\s*ai(?:\s*\(.*\))?|assistant\s+meta\s*ai|whatsapp)$/i;
 
 const SYSTEM_HINTS = [
   'les messages et les appels sont chiffrés',
@@ -222,6 +223,7 @@ function isLikelySystemBody(rest) {
 function enrichMessage(entry, mediaMap) {
   let text = entry.rawBody.trim();
   let isSystem = entry.isSystem;
+  const isBot = !isSystem && Boolean(entry.author && RE_BOT_AUTHOR.test(entry.author.trim()));
 
   // Edited flag
   const isEdited = RE_EDITED_SUFFIX.test(text);
@@ -306,6 +308,7 @@ function enrichMessage(entry, mediaMap) {
     text: captionText,
     rawText: text,
     isSystem,
+    isBot,
     isDeleted,
     isEdited,
     isPoll,
@@ -400,7 +403,12 @@ export function parseWhatsAppChat(rawText, mediaMap = new Map(), options = {}) {
   });
 
   const participantSet = new Set();
+  let botMessagesCount = 0;
   for (const m of messages) {
+    if (m.isBot) {
+      botMessagesCount++;
+      continue;
+    }
     if (!m.isSystem && m.author) participantSet.add(m.author);
   }
 
@@ -425,7 +433,8 @@ export function parseWhatsAppChat(rawText, mediaMap = new Map(), options = {}) {
       startDate,
       endDate,
       dateFormat,
-      totalRawLines: lines.length
+      totalRawLines: lines.length,
+      botMessagesCount
     }
   };
 }

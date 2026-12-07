@@ -277,9 +277,10 @@ export function createChatView(rootEl, { shell } = {}) {
         continue;
       }
 
-      const isSelf = state.selfAuthor && m.author === state.selfAuthor;
+      const isBot = Boolean(m.isBot);
+      const isSelf = !isBot && Boolean(state.selfAuthor && m.author === state.selfAuthor);
       const isGrouped = lastAuthor === m.author && (m.timestamp - lastTs) < 5 * 60000;
-      const pClass = getParticipantClass(m.author);
+      const pClass = isBot ? 'conv-p-bot' : getParticipantClass(m.author);
       const isStickerOnly = m.mediaType === 'sticker' && !m.text && m.mediaUrl;
       const isHighlight = state.highlightMsgIdx === m.index;
 
@@ -289,12 +290,13 @@ export function createChatView(rootEl, { shell } = {}) {
         : (m.text ? `<div class="conv-msg-text">${formatWhatsAppText(m.text, state.search)}</div>` : '');
 
       parts.push(`
-        <div class="conv-msg-row ${isSelf ? 'is-self' : 'is-other'} ${isGrouped ? 'is-grouped' : ''} ${isHighlight ? 'is-highlighted' : ''}" data-msg-idx="${m.index}">
+        <div class="conv-msg-row ${isSelf ? 'is-self' : 'is-other'} ${isBot ? 'is-bot' : ''} ${isGrouped ? 'is-grouped' : ''} ${isHighlight ? 'is-highlighted' : ''}" data-msg-idx="${m.index}">
           <div class="conv-bubble ${pClass} ${isStickerOnly ? 'is-sticker-only' : ''}">
-            ${!isSelf && !isGrouped ? `<div class="conv-bubble-author">${escapeHtml(m.author)}</div>` : ''}
+            ${!isSelf && !isGrouped ? `<div class="conv-bubble-author">${isBot ? '🤖 ' : ''}${escapeHtml(m.author)}</div>` : ''}
             ${mediaHtml}
             ${textHtml}
             <div class="conv-bubble-meta">
+              ${isBot ? '<span class="conv-edited-tag">IA · exclu des stats</span>' : ''}
               ${m.isEdited ? '<span class="conv-edited-tag">modifié</span>' : ''}
               ${m.isMeme ? '<span class="conv-meme-tag" title="Mème / Sticker / GIF">Mème</span>' : ''}
               <time datetime="${m.date.toISOString()}">${formatTimeHHMM(m.date)}</time>

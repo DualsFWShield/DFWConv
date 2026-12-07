@@ -43,7 +43,7 @@ export function renderStatsView(container, parsed, analytics, callbacks = {}) {
             <div class="conv-kpi-box">
               <span class="conv-kpi-label">Messages totaux</span>
               <strong class="conv-kpi-val">${formatNumber(ov.totalMessages)}</strong>
-              <span class="conv-kpi-sub">+${ov.systemMessages} notices système</span>
+              <span class="conv-kpi-sub">+${ov.systemMessages} système${ov.botMessages ? ` · ${ov.botMessages} Meta AI exclus` : ''}</span>
             </div>
             <div class="conv-kpi-box">
               <span class="conv-kpi-label">Participants</span>
@@ -145,6 +145,29 @@ export function renderStatsView(container, parsed, analytics, callbacks = {}) {
                   <div><span>Record double-text</span><strong>${p.maxBurst} d’affilée</strong></div>
                   <div><span>Mèmes / Stickers</span><strong>${p.memes} (${p.stickers} stk)</strong></div>
                   <div><span>Images / Vocaux</span><strong>${p.images} img · ${p.audios} voc</strong></div>
+                </div>
+
+                <div class="conv-pcard-hours">
+                  <div class="conv-pcard-hours-head">
+                    <span>Horaires d’envoi</span>
+                    <strong>Pic ${String(p.peakHour).padStart(2, '0')}h · Moy. ${p.avgHourStr || '—'}</strong>
+                  </div>
+                  <div class="conv-pcard-hours-sub">
+                    Plage forte : <strong>${escapeHtml(p.peakWindow?.label || '—')}</strong> ·
+                    Matin ${p.timeSlots?.matin ?? 0}% · Journée ${p.timeSlots?.journee ?? 0}% · Soirée ${p.timeSlots?.soiree ?? 0}% · Nuit ${p.timeSlots?.nuit ?? 0}%
+                  </div>
+                  <div class="conv-mini-24h" aria-label="Distribution horaire de ${escapeHtml(p.name)}">
+                    ${(() => {
+                      const pMax = Math.max(1, ...(p.hourly || [1]));
+                      return (p.hourly || []).map((cnt, h) => {
+                        const pct = cnt > 0 ? Math.max(10, Math.round((cnt / pMax) * 100)) : 0;
+                        return `<span class="conv-mini-bar conv-p${p.colorIndex}-bg${h === p.peakHour ? ' is-peak' : ''}" style="height:${pct}%" title="${String(h).padStart(2, '0')}h00 : ${cnt} msg${cnt > 1 ? 's' : ''}"></span>`;
+                      }).join('');
+                    })()}
+                  </div>
+                  <div class="conv-mini-ticks" aria-hidden="true">
+                    <span>0h</span><span>6h</span><span>12h</span><span>18h</span><span>23h</span>
+                  </div>
                 </div>
 
                 <div class="conv-pcard-extremes">
@@ -308,13 +331,37 @@ export function renderStatsView(container, parsed, analytics, callbacks = {}) {
         </div>
       </section>
 
+      <!-- Funny & Unusual Gems -->
+      <section class="dfws-card">
+        <div class="dfws-card-header">
+          <div>
+            <span class="dfws-card-eyebrow">Sélection Automatique</span>
+            <h2 class="dfws-card-title">Pépites : Messages les plus drôles &amp; insolites</h2>
+          </div>
+          <div class="conv-row">
+            <div class="conv-filter-chips" role="group" aria-label="Type de pépites">
+              <button type="button" class="dfws-pill dfws-pill--active" data-gem-tab="funny">😂 Les plus drôles (${analytics.highlights?.funny?.length || 0})</button>
+              <button type="button" class="dfws-pill" data-gem-tab="unusual">🦄 Les plus insolites (${analytics.highlights?.unusual?.length || 0})</button>
+            </div>
+            <button type="button" class="dfws-btn dfws-btn--secondary dfws-btn--sm" id="conv-gems-shuffle">🎲 Autres pépites</button>
+          </div>
+        </div>
+        <div class="dfws-card-body">
+          <div class="conv-gems-grid" id="conv-gems-grid"></div>
+        </div>
+      </section>
+
       <!-- Temporal Charts -->
       <div class="conv-grid-2">
         <section class="dfws-card">
           <div class="dfws-card-header">
             <div>
               <span class="dfws-card-eyebrow">24 Heures</span>
-              <h2 class="dfws-card-title">Activité par Heure (Pic : ${String(analytics.temporal.peakHourIdx).padStart(2, '0')}h)</h2>
+              <h2 class="dfws-card-title" id="conv-hourly-title">Activité par Heure (Pic : ${String(analytics.temporal.peakHourIdx).padStart(2, '0')}h)</h2>
+            </div>
+            <div class="conv-filter-chips conv-hourly-pills" id="conv-hourly-member-pills">
+              <button type="button" class="dfws-pill dfws-pill--active" data-hourly-author="__all__">Tous</button>
+              ${participants.map((p) => `<button type="button" class="dfws-pill" data-hourly-author="${escapeHtml(p.name)}">${escapeHtml(p.name)}</button>`).join('')}
             </div>
           </div>
           <div class="dfws-card-body" id="conv-chart-hourly"></div>
@@ -426,17 +473,89 @@ export function renderStatsView(container, parsed, analytics, callbacks = {}) {
   };
   drawHeatmap(activeYear);
 
-  // Bar charts
-  renderVerticalBars(
-    container.querySelector('#conv-chart-hourly'),
-    analytics.temporal.hourly.map((v, h) => ({
-      label: h % 3 === 0 ? `${h}h` : '',
-      fullLabel: `${String(h).padStart(2, '0')}h00–${String(h).padStart(2, '0')}h59`,
-      value: v,
-      isPeak: h === analytics.temporal.peakHourIdx
-    })),
-    { dense: true, maxLabels: 8 }
-  );
+  // Hourly chart with per-member interactive switcher
+  const hourlyMount = container.querySelector('#conv-chart-hourly');
+  const hourlyTitle = container.querySelector('#conv-hourly-title');
+  const drawHourlyFor = (authorName) => {
+    const targetP = authorName && authorName !== '__all__'
+      ? participants.find((p) => p.name === authorName)
+      : null;
+    const arr = targetP ? targetP.hourly : analytics.temporal.hourly;
+    const peakH = arr.indexOf(Math.max(...arr));
+    if (hourlyTitle) {
+      hourlyTitle.textContent = targetP
+        ? `Activité de ${targetP.name} (Pic : ${String(peakH).padStart(2, '0')}h · Moy. ${targetP.avgHourStr})`
+        : `Activité par Heure (Pic : ${String(peakH).padStart(2, '0')}h)`;
+    }
+    renderVerticalBars(
+      hourlyMount,
+      arr.map((v, h) => ({
+        label: h % 3 === 0 ? `${h}h` : '',
+        fullLabel: `${String(h).padStart(2, '0')}h00–${String(h).padStart(2, '0')}h59`,
+        value: v,
+        isPeak: h === peakH
+      })),
+      { dense: true, maxLabels: 8 }
+    );
+  };
+  drawHourlyFor('__all__');
+  container.querySelectorAll('[data-hourly-author]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      container.querySelectorAll('[data-hourly-author]').forEach((b) => b.classList.toggle('dfws-pill--active', b === btn));
+      drawHourlyFor(btn.getAttribute('data-hourly-author'));
+    });
+  });
+
+  // Funny & Unusual Gems renderer
+  let gemMode = 'funny';
+  let gemPage = 0;
+  const gemsGrid = container.querySelector('#conv-gems-grid');
+  const renderGems = () => {
+    if (!gemsGrid) return;
+    const pool = analytics.highlights?.[gemMode] || [];
+    if (!pool.length) {
+      gemsGrid.innerHTML = `<p class="conv-muted-sm">Aucun message ${gemMode === 'funny' ? 'drôle' : 'insolite'} détecté dans cet échantillon.</p>`;
+      return;
+    }
+    const pageSize = 6;
+    const start = (gemPage * pageSize) % pool.length;
+    const slice = [];
+    for (let i = 0; i < Math.min(pageSize, pool.length); i++) {
+      slice.push(pool[(start + i) % pool.length]);
+    }
+    gemsGrid.innerHTML = slice.map((g) => `
+      <article class="conv-gem-card">
+        <div class="conv-gem-head">
+          <span class="dfws-badge dfws-badge--accent">${escapeHtml(g.reason)}</span>
+          ${jumpBtn(g.msgIdx, 'Voir')}
+        </div>
+        <p class="conv-gem-quote">« ${escapeHtml(g.text)} »</p>
+        ${g.reaction ? `<div class="conv-gem-reaction">↳ <strong>${escapeHtml(g.reaction.author)}</strong> : « ${escapeHtml(g.reaction.text)} »</div>` : ''}
+        <div class="conv-gem-foot">
+          <strong>${escapeHtml(g.author)}</strong> · ${formatDateShort(g.date)} à ${g.date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+        </div>
+      </article>
+    `).join('');
+
+    gemsGrid.querySelectorAll('.conv-jump-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        onJumpToMessage?.(Number(btn.getAttribute('data-jump-msg')));
+      });
+    });
+  };
+  renderGems();
+  container.querySelectorAll('[data-gem-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      gemMode = btn.getAttribute('data-gem-tab');
+      gemPage = 0;
+      container.querySelectorAll('[data-gem-tab]').forEach((b) => b.classList.toggle('dfws-pill--active', b === btn));
+      renderGems();
+    });
+  });
+  container.querySelector('#conv-gems-shuffle')?.addEventListener('click', () => {
+    gemPage += 1;
+    renderGems();
+  });
   renderVerticalBars(
     container.querySelector('#conv-chart-weekday'),
     analytics.temporal.weekday.map((v, d) => ({

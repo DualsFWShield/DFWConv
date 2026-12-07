@@ -347,6 +347,139 @@
 
 .conv-p0-bg { background: var(--conv-p0); }
 .conv-p1-bg { background: var(--conv-p1); }
+.conv-p2-bg { background: var(--conv-p2); }
+.conv-p3-bg { background: var(--conv-p3); }
+.conv-p4-bg { background: var(--conv-p4); }
+.conv-p5-bg { background: var(--conv-p5); }
+.conv-p6-bg { background: var(--conv-p6); }
+.conv-p7-bg { background: var(--conv-p7); }
+
+/* Per-member sending hours mini histogram */
+.conv-pcard-hours {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: var(--dfws-space-xs) var(--dfws-space-sm);
+  border-radius: var(--dfws-radius-sm);
+  background: var(--dfws-surface);
+  border: 1px solid var(--dfws-border);
+}
+
+.conv-pcard-hours-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 0.78rem;
+}
+
+.conv-pcard-hours-head span {
+  font-weight: 700;
+  color: var(--dfws-text-secondary);
+}
+
+.conv-pcard-hours-head strong {
+  font-family: var(--dfws-font-mono);
+  font-size: 0.74rem;
+  color: var(--dfws-text);
+}
+
+.conv-pcard-hours-sub {
+  font-size: 0.72rem;
+  color: var(--dfws-text-muted);
+  line-height: 1.4;
+}
+
+.conv-mini-24h {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 36px;
+  padding-top: 2px;
+}
+
+.conv-mini-bar {
+  flex: 1 1 0;
+  min-width: 0;
+  border-radius: var(--dfws-radius-sm);
+  opacity: 0.62;
+  transition: opacity var(--dfws-duration-fast) var(--dfws-ease);
+}
+
+.conv-mini-bar.is-peak,
+.conv-mini-bar:hover {
+  opacity: 1;
+}
+
+.conv-mini-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--dfws-font-mono);
+  font-size: 0.62rem;
+  color: var(--dfws-text-muted);
+}
+
+.conv-hourly-pills {
+  justify-content: flex-end;
+}
+
+/* Funny & Unusual Gems */
+.conv-gems-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: var(--dfws-space-sm);
+}
+
+.conv-gem-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--dfws-space-sm) var(--dfws-space-md);
+  border-radius: var(--dfws-radius-md);
+  background: var(--dfws-surface-2);
+  border: 1px solid var(--dfws-border);
+}
+
+.conv-gem-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dfws-space-xs);
+}
+
+.conv-gem-quote {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  color: var(--dfws-text);
+  word-break: break-word;
+}
+
+.conv-gem-reaction {
+  padding: 5px 8px;
+  border-radius: var(--dfws-radius-sm);
+  background: var(--dfws-surface);
+  border-left: 3px solid var(--dfws-accent);
+  font-size: 0.78rem;
+  color: var(--dfws-text-secondary);
+}
+
+.conv-gem-foot {
+  margin-top: auto;
+  padding-top: 4px;
+  font-size: 0.74rem;
+  color: var(--dfws-text-muted);
+}
+
+.conv-bubble.conv-p-bot {
+  background: var(--dfws-surface-2);
+  border-style: dashed;
+}
+
+.conv-bubble.conv-p-bot .conv-bubble-author {
+  color: var(--dfws-text-secondary);
+}
 
 .conv-participants-grid {
   display: grid;

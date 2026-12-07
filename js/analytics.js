@@ -57,6 +57,9 @@ const POS_EMOJIS = new Set(['❤️', '🧡', '💛', '💚', '💙', '💜', '�
 const NEG_EMOJIS = new Set(['😢', '😭', '😡', '🤬', '😞', '😔', '😩', '😫', '💔', '😒', '🙄', '😰', '😨', '🤢', '👎', '💀']);
 
 const AFFECTION_RE = /\b(merci|s['’]il te pla[îi]t|stp|svp|bisous?|câlin|calin|je t['’]aime|love|adore|bravo|fier|fière|courage|prends soin|thanks|please|miss you|tu me manques)\b|[❤️💕💖🥰😍😘🤗]/gi;
+const RE_BOT_AUTHOR = /^(?:meta\s*ai(?:\s*\(.*\))?|assistant\s+meta\s*ai|whatsapp)$/i;
+const RE_PURE_LAUGH = /^(?:m+d+r+|p+t+d+r+|x+p+t+d+r+|l+o+l+|l+m+a+o+|r+o+f+l+|(?:ha)+|(?:h[ée])+|[😂🤣😹💀😭\s!?.,])+$/i;
+const RE_STRONG_LAUGH = /\b(?:m+d+r+|p+t+d+r+|x+p+t+d+r+|l+m+a+o+|jpp|tu me tues|je pleure|je suis mort|mort de rire|(?:ha){3,})\b|[😂🤣😹💀]/i;
 
 export function formatNumber(n) {
   if (n == null || Number.isNaN(n)) return '0';
@@ -148,9 +151,10 @@ export function analyzeConversation(parsed, config = {}) {
   const continuousGapMs = continuousGapMinutes * 60000;
 
   const allMessages = parsed.messages || [];
-  const userMessages = allMessages.filter((m) => !m.isSystem && m.author);
+  const botMessages = allMessages.filter((m) => m.isBot || (m.author && RE_BOT_AUTHOR.test(m.author.trim())));
+  const userMessages = allMessages.filter((m) => !m.isSystem && !m.isBot && m.author && !RE_BOT_AUTHOR.test(m.author.trim()));
   const systemMessages = allMessages.filter((m) => m.isSystem);
-  const participants = parsed.participants || [];
+  const participants = (parsed.participants || []).filter((name) => name && !RE_BOT_AUTHOR.test(name.trim()));
 
   // Initialize per-participant accumulator
   const pMap = new Map();
@@ -749,7 +753,7 @@ export function analyzeConversation(parsed, config = {}) {
     p.uniqueWords = p.wordCounts.size;
     p.lexicalRichness = p.wordCount > 10 ? Number(((p.uniqueWords / Math.sqrt(p.wordCount)) * 10).toFixed(1)) : 0;
 
-    // Chronotype
+    // Chronotype & Precise Sending Hours
     const hMorning = p.hourly.slice(5, 10).reduce((a, b) => a + b, 0);
     const hDay = p.hourly.slice(10, 18).reduce((a, b) => a + b, 0);
     const hEve = p.hourly.slice(18, 23).reduce((a, b) => a + b, 0);
@@ -757,6 +761,51 @@ export function analyzeConversation(parsed, config = {}) {
     const maxCh = Math.max(hMorning, hDay, hEve, hNight);
     p.chronotype =
       maxCh === hNight ? 'Noctambule' : maxCh === hEve ? 'Oiseau du Soir' : maxCh === hMorning ? 'Lève-Tôt' : 'Diurne';
+
+    const pMsgTotal = Math.max(1, p.messageCount);
+    p.peakHour = p.hourly.indexOf(Math.max(...p.hourly));
+    p.timeSlots = {
+      matin: Math.round((hMorning / pMsgTotal) * 100),
+      journee: Math.round((hDay / pMsgTotal) * 100),
+      soiree: Math.round((hEve / pMsgTotal) * 100),
+      nuit: Math.round((hNight / pMsgTotal) * 100)
+    };
+
+    // Best 3-hour contiguous circular window
+    let bestWinSum = -1;
+    let bestWinStart = 0;
+    for (let h0 = 0; h0 < 24; h0++) {
+      const s = p.hourly[h0] + p.hourly[(h0 + 1) % 24] + p.hourly[(h0 + 2) % 24];
+      if (s > bestWinSum) {
+        bestWinSum = s;
+        bestWinStart = h0;
+      }
+    }
+    const winEnd = (bestWinStart + 3) % 24;
+    const winPct = Math.round((bestWinSum / pMsgTotal) * 100);
+    p.peakWindow = {
+      start: bestWinStart,
+      end: winEnd,
+      pct: winPct,
+      label: `${String(bestWinStart).padStart(2, '0')}h–${String(winEnd).padStart(2, '0')}h (${winPct}%)`
+    };
+
+    // Circular mean hour
+    let sinSum = 0;
+    let cosSum = 0;
+    for (let h0 = 0; h0 < 24; h0++) {
+      const cnt = p.hourly[h0];
+      if (!cnt) continue;
+      const angle = ((h0 + 0.5) / 24) * 2 * Math.PI;
+      sinSum += Math.sin(angle) * cnt;
+      cosSum += Math.cos(angle) * cnt;
+    }
+    let avgAngle = Math.atan2(sinSum, cosSum);
+    if (avgAngle < 0) avgAngle += 2 * Math.PI;
+    const avgDecHours = (avgAngle / (2 * Math.PI)) * 24;
+    const avgH = Math.floor(avgDecHours) % 24;
+    const avgM = Math.round((avgDecHours - Math.floor(avgDecHours)) * 60) % 60;
+    p.avgHourStr = `${String(avgH).padStart(2, '0')}h${String(avgM).padStart(2, '0')}`;
 
     // Signature words (TF-IDF-like ratio vs other participants)
     const sigCandidates = [];
@@ -868,14 +917,19 @@ export function analyzeConversation(parsed, config = {}) {
   const eras = buildConversationEras(weeklySeries);
 
   // =========================================================================
-  // UNIQUE FEATURE 2: Chat DNA (6-Axis Radar) & Archetypes
+  // UNIQUE FEATURE 2: Chat DNA (6-Axis Radar) & 18 Distinct Archetypes
   // =========================================================================
   const dna = buildChatDna(participantStats, { totalUserMsgs, balanceScore, spanDays });
 
   // =========================================================================
-  // UNIQUE FEATURE 3: Auto-Mined Local Quiz Bank (10+ questions)
+  // HIGHLIGHTS: Funniest & Most Unusual Messages
   // =========================================================================
-  const quizBank = buildLocalQuizBank({
+  const highlights = buildConversationHighlights(userMessages, globalWordCounts);
+
+  // =========================================================================
+  // UNIQUE FEATURE 3: Quiz Pools & Infinite Reroll Generator
+  // =========================================================================
+  const quizPools = buildQuizPools({
     userMessages,
     participantStats,
     mostMessagesDay,
@@ -887,6 +941,8 @@ export function analyzeConversation(parsed, config = {}) {
     burstLeader,
     peakHourIdx
   });
+  const initialQuiz = generateQuizRound({ quizPools }, { count: 10 });
+  const quizBank = initialQuiz.questions;
 
   // =========================================================================
   // Complete 50+ Stats Catalog (searchable & categorized)
@@ -966,6 +1022,7 @@ export function analyzeConversation(parsed, config = {}) {
       totalAllMessages: allMessages.length,
       totalMessages: userMessages.length,
       systemMessages: systemMessages.length,
+      botMessages: botMessages.length,
       participantsCount: participantStats.length,
       startDate,
       endDate,
@@ -1041,6 +1098,8 @@ export function analyzeConversation(parsed, config = {}) {
     eras,
     weeklySeries,
     dna,
+    highlights,
+    quizPools,
     quizBank,
     statsCatalog
   };
@@ -1119,69 +1178,254 @@ function buildChatDna(participantStats, { totalUserMsgs, balanceScore }) {
   const maxEmojiRate = Math.max(0.05, ...participantStats.map((p) => p.emojiTotal / Math.max(1, p.messageCount)));
   const maxQRate = Math.max(0.05, ...participantStats.map((p) => p.questionCount / Math.max(1, p.messageCount)));
   const maxNightRate = Math.max(0.05, ...participantStats.map((p) => p.nightCount / Math.max(1, p.messageCount)));
+  const maxMemeRate = Math.max(0.02, ...participantStats.map((p) => p.memes / Math.max(1, p.messageCount)));
+  const maxMorningRate = Math.max(0.05, ...participantStats.map((p) => (p.timeSlots?.matin || 0)));
+  const maxLaughRate = Math.max(0.03, ...participantStats.map((p) => p.laughCount / Math.max(1, p.messageCount)));
+  const maxAffRate = Math.max(0.02, ...participantStats.map((p) => p.affectionCount / Math.max(1, p.messageCount)));
 
-  const profiles = participantStats.map((p) => {
+  const rawProfiles = participantStats.map((p) => {
+    const msgTotal = Math.max(1, p.messageCount);
     const reactivite = p.avgReplyMs != null ? Math.round(Math.max(12, Math.min(100, 100 - Math.log10(Math.max(1, p.avgReplyMs / 60000)) * 28))) : 50;
     const initiative = Math.round(Math.min(100, p.starterPct * (participantStats.length === 2 ? 1.5 : 2.2)));
     const volume = Math.round((p.messageCount / maxMsgs) * 100);
-    const expressivite = Math.round(((p.emojiTotal / Math.max(1, p.messageCount)) / maxEmojiRate) * 95);
-    const curiosite = Math.round(((p.questionCount / Math.max(1, p.messageCount)) / maxQRate) * 95);
-    const noctambule = Math.round(((p.nightCount / Math.max(1, p.messageCount)) / maxNightRate) * 95);
+    const expressivite = Math.round(((p.emojiTotal / msgTotal) / maxEmojiRate) * 95);
+    const curiosite = Math.round(((p.questionCount / msgTotal) / maxQRate) * 95);
+    const noctambule = Math.round(((p.nightCount / msgTotal) / maxNightRate) * 95);
 
     const scores = [reactivite, initiative, volume, expressivite, curiosite, noctambule];
 
-    // Deterministic Archetype
-    let archetype = 'Le Pilier Équilibré';
-    let badge = '⚖️';
-    let tagline = 'Apporte un rythme régulier et fiable à chaque échange.';
-    if (noctambule >= 80 && p.memes >= 3) {
-      archetype = 'Le Hibou Mème-Lord';
-      badge = '🦉';
-      tagline = 'Domine la nuit avec des réactions millimétrées et des mèmes.';
-    } else if (reactivite >= 80 && p.maxBurst >= 4) {
-      archetype = 'L’Éclair en Rafale';
-      badge = '⚡';
-      tagline = 'Répond plus vite que son ombre et enchaîne les pensées en live.';
-    } else if (curiosite >= 78 && initiative >= 60) {
-      archetype = 'Le Moteur de Conversation';
-      badge = '🧭';
-      tagline = 'Relance la flamme, pose les bonnes questions et fait vivre le fil.';
-    } else if (expressivite >= 80) {
-      archetype = 'L’Âme Expressive';
-      badge = '✨';
-      tagline = 'Colore chaque phrase d’emojis, de rires et de chaleur humaine.';
-    } else if (p.avgWords >= 12 || p.paveCount >= 3) {
-      archetype = 'Le Conteur Détaillé';
-      badge = '📖';
-      tagline = 'Préfère les récits complets et nuancés aux réponses sèches.';
-    }
+    const memeScore = ((p.memes / msgTotal) / maxMemeRate) * 92 + (p.memes >= 3 ? 10 : 0);
+    const morningScore = ((p.timeSlots?.matin || 0) / maxMorningRate) * 90 + (p.chronotype === 'Lève-Tôt' ? 12 : 0);
+    const nightScore = noctambule * 0.9 + (p.chronotype === 'Noctambule' ? 15 : 0);
+    const fastScore = (p.avgReplyMs != null && p.avgReplyMs <= 180000 ? 92 : reactivite * 0.85);
+    const burstScore = p.maxBurst >= 4 ? Math.min(100, p.maxBurst * 16 + p.avgBurst * 12) : p.avgBurst * 18;
+    const paveScore = p.avgWords >= 11 ? Math.min(100, p.avgWords * 5.2 + p.paveCount * 6) : p.paveCount * 10;
+    const telegraphScore = p.avgWords <= 6.5 ? Math.min(100, (10 - p.avgWords) * 14 + (p.singleWordCount / msgTotal) * 45) : 10;
+    const laughScore = ((p.laughCount / msgTotal) / maxLaughRate) * 90 + (p.laughCount >= 5 ? 8 : 0);
+    const audioScore = p.audios >= 2 ? Math.min(100, 55 + p.audios * 12) : 0;
+    const photoScore = p.images >= 3 ? Math.min(100, 48 + p.images * 7) : 0;
+    const linkScore = p.links >= 3 ? Math.min(100, 48 + p.links * 9) : 0;
+    const ghostScore = p.ghostedCount >= 2 && p.avgReplyMs > 3600000 ? Math.min(96, 52 + p.ghostedCount * 8) : 5;
+    const affScore = ((p.affectionCount / msgTotal) / maxAffRate) * 88 + (p.affectionCount >= 3 ? 8 : 0);
+    const capsScore = p.capsMsgCount >= 2 ? Math.min(96, 48 + p.capsMsgCount * 10 + (p.exclamationCount / msgTotal) * 35) : 12;
+    const lexScore = Math.min(100, p.lexicalRichness * 1.15);
+    const closerScore = Math.min(96, p.closerPct * (participantStats.length === 2 ? 1.25 : 1.9));
+
+    const candidates = [
+      { id: 'owl', archetype: 'Le Hibou Nocturne', badge: '🦉', tagline: 'S’illumine tard le soir et transforme la nuit en confidences.', score: nightScore },
+      { id: 'lark', archetype: 'L’Alouette Matinale', badge: '🌅', tagline: 'Envoie déjà de bonnes ondes avant le premier café de tout le monde.', score: morningScore },
+      { id: 'memelord', archetype: 'Le Seigneur des Mèmes', badge: '🎭', tagline: 'Répond à chaque situation avec le sticker, GIF ou mème parfait.', score: memeScore },
+      { id: 'flash', archetype: 'L’Éclair Instantané', badge: '⚡', tagline: 'Dégaine ses réponses plus vite que son ombre dès que ça vibre.', score: fastScore },
+      { id: 'burst', archetype: 'Le Mitrailleur en Rafale', badge: '🧨', tagline: 'Envoie 5 messages courts là où un seul aurait suffi, en direct.', score: burstScore },
+      { id: 'novelist', archetype: 'L’Architecte de Pavés', badge: '📜', tagline: 'Écrit des récits complets, structurés et riches en détails.', score: paveScore },
+      { id: 'telegraph', archetype: 'Le Télégraphiste', badge: '📡', tagline: 'Efficace et concis : va droit à l’essentiel en un minimum de mots.', score: telegraphScore },
+      { id: 'curious', archetype: 'Le Curieux Infatigable', badge: '🧭', tagline: 'Pose les vraies questions et relance toujours l’histoire.', score: curiosite * 0.96 },
+      { id: 'spark', archetype: 'L’Étincelle de Départ', badge: '🚀', tagline: 'Brise les silences et donne le coup d’envoi des discussions.', score: initiative * 0.96 },
+      { id: 'closer', archetype: 'Le Maître du Dernier Mot', badge: '🎬', tagline: 'Pose la réplique finale parfaite avant chaque pause.', score: closerScore },
+      { id: 'laugh', archetype: 'Le Rire Contagieux', badge: '😂', tagline: 'Sème bonne humeur, vannes et éclats de rire à chaque session.', score: laughScore },
+      { id: 'podcaster', archetype: 'Le Podcasteur', badge: '🎙️', tagline: 'Préfère raconter ses aventures en notes vocales plutôt qu’au clavier.', score: audioScore },
+      { id: 'reporter', archetype: 'Le Reporter Photo', badge: '📸', tagline: 'Partage le quotidien en images et capture chaque instant.', score: photoScore },
+      { id: 'curator', archetype: 'Le Curateur du Web', badge: '🔗', tagline: 'Déniche toujours le lien, la vidéo ou le thread à voir absolument.', score: linkScore },
+      { id: 'ghost', archetype: 'Le Fantôme Mystérieux', badge: '👻', tagline: 'Apparaît par éclipses et laisse parfois le suspense planer.', score: ghostScore },
+      { id: 'heart', archetype: 'Le Cœur Tendre', badge: '💝', tagline: 'Cultive l’attention, les encouragements et les mots doux.', score: affScore },
+      { id: 'megaphone', archetype: 'Le Mégaphone', badge: '📢', tagline: 'Parle avec intensité, MAJUSCULES et points d’exclamation !', score: capsScore },
+      { id: 'poet', archetype: 'Le Poète Lexical', badge: '📚', tagline: 'Déploie un vocabulaire varié, précis et plein de nuances.', score: lexScore }
+    ].sort((a, b) => b.score - a.score);
 
     return {
-      name: p.name,
-      colorIndex: p.colorIndex,
+      p,
       scores,
-      archetype,
-      badge,
-      tagline,
-      trophies: [
-        p.memes > 0 ? `${p.memes} mèmes/stickers` : null,
-        p.avgReplyMs != null ? `Répond en ${formatDuration(p.avgReplyMs)}` : null,
-        `Chronotype : ${p.chronotype}`
-      ].filter(Boolean)
+      candidates
     };
   });
 
-  const avgReact = profiles.reduce((s, pr) => s + pr.scores[0], 0) / profiles.length;
-  const avgExp = profiles.reduce((s, pr) => s + pr.scores[3], 0) / profiles.length;
+  // Greedy unique assignment across participants (guarantees distinct primary archetypes)
+  const assignments = [];
+  const usedArchetypeIds = new Set();
+  const pairs = [];
+  rawProfiles.forEach((rp, pIdx) => {
+    rp.candidates.forEach((cand) => {
+      pairs.push({ pIdx, cand });
+    });
+  });
+  pairs.sort((a, b) => b.cand.score - a.cand.score);
+
+  const chosenByIdx = new Map();
+  for (const pair of pairs) {
+    if (chosenByIdx.has(pair.pIdx) || usedArchetypeIds.has(pair.cand.id)) continue;
+    chosenByIdx.set(pair.pIdx, pair.cand);
+    usedArchetypeIds.add(pair.cand.id);
+  }
+
+  rawProfiles.forEach((rp, pIdx) => {
+    const primary = chosenByIdx.get(pIdx) || rp.candidates[0] || {
+      id: 'balanced',
+      archetype: 'Le Pilier Équilibré',
+      badge: '⚖️',
+      tagline: 'Apporte un rythme régulier et fiable à chaque échange.'
+    };
+    const secondary = rp.candidates.find((c) => c.id !== primary.id) || null;
+    const p = rp.p;
+
+    assignments.push({
+      name: p.name,
+      colorIndex: p.colorIndex,
+      scores: rp.scores,
+      archetype: primary.archetype,
+      badge: primary.badge,
+      tagline: primary.tagline,
+      secondaryArchetype: secondary ? { archetype: secondary.archetype, badge: secondary.badge } : null,
+      trophies: [
+        `Pic : ${String(p.peakHour).padStart(2, '0')}h (${p.peakWindow?.label || ''})`,
+        p.memes > 0 ? `${p.memes} mèmes/stickers` : null,
+        p.avgReplyMs != null ? `Répond en ${formatDuration(p.avgReplyMs)}` : null
+      ].filter(Boolean)
+    });
+  });
+
+  const avgReact = assignments.reduce((s, pr) => s + pr.scores[0], 0) / assignments.length;
+  const avgExp = assignments.reduce((s, pr) => s + pr.scores[3], 0) / assignments.length;
   const alchemyScore = Math.min(
     99,
     Math.max(42, Math.round(balanceScore * 0.45 + avgReact * 0.3 + avgExp * 0.25 + (totalUserMsgs > 100 ? 6 : 0)))
   );
 
-  return { axes, participants: profiles, alchemyScore };
+  return { axes, participants: assignments, alchemyScore };
 }
 
-function buildLocalQuizBank({
+function buildConversationHighlights(userMessages, globalWordCounts) {
+  const funnyCandidates = [];
+  const unusualCandidates = [];
+
+  for (let i = 0; i < userMessages.length; i++) {
+    const m = userMessages[i];
+    if (m.isDeleted || !m.text || m.text.length < 10) continue;
+
+    const isPureLaugh = RE_PURE_LAUGH.test(m.text.trim());
+
+    // 1. Funny score: triggered laughter in next 1..3 messages within 6 minutes from another author + intrinsic humor
+    if (!isPureLaugh && m.text.length <= 260 && !m.urls.length) {
+      let score = 0;
+      let reaction = null;
+
+      for (let j = i + 1; j <= Math.min(userMessages.length - 1, i + 3); j++) {
+        const next = userMessages[j];
+        if (next.timestamp - m.timestamp > 6 * 60000) break;
+        if (next.author === m.author) continue;
+        const lMatches = next.text.match(LAUGH_RE);
+        if (lMatches || RE_STRONG_LAUGH.test(next.text)) {
+          const bonus = RE_STRONG_LAUGH.test(next.text) ? 5 : 3;
+          score += bonus + Math.min(3, lMatches ? lMatches.length : 1);
+          if (!reaction) {
+            reaction = { author: next.author, text: next.text.slice(0, 90) };
+          }
+        }
+      }
+
+      if (m.isMeme) score += 3;
+      if (/[😂🤣💀🤡🙃]/.test(m.text)) score += 2;
+      if (/\b(?:mdr+|ptdr+|jpp|littéralement|pov)\b/i.test(m.text)) score += 1.5;
+      if (m.text.length >= 20 && m.text.length <= 160) score += 1;
+
+      if (score >= 4 || (reaction && score >= 3)) {
+        funnyCandidates.push({
+          msgIdx: m.index,
+          author: m.author,
+          text: m.text,
+          date: m.date,
+          score: Number(score.toFixed(1)),
+          reaction,
+          reason: reaction ? `😂 A fait rire ${reaction.author}` : (m.isMeme ? '🎭 Mème / légende culte' : '😂 Réplique drôle')
+        });
+      }
+    }
+
+    // 2. Unusual score: late-night insomnia, full CAPS, rare words (hapax), emoji flood, wild punctuation, polls
+    if (m.text.length >= 12 && m.text.length <= 280 && !m.urls.length) {
+      const hr = m.date.getHours();
+      const letters = m.text.replace(/[^a-zA-ZÀ-ÿ]/g, '');
+      const isCaps = letters.length >= 8 && letters === letters.toUpperCase();
+      const words = tokenizeWords(m.text);
+      const hapaxCount = words.filter((w) => (globalWordCounts.get(w) || 0) === 1 && w.length >= 6).length;
+      const distinctEmojis = new Set(m.emojis || []).size;
+      const wildPunct = /([!?])\1{2,}/.test(m.text);
+
+      let uScore = 0;
+      let category = '';
+      let reason = '';
+
+      if (hr >= 1 && hr <= 5) {
+        uScore += 4.5 + (m.text.length > 35 ? 1 : 0);
+        category = 'night';
+        reason = `🌙 Insomnie (${String(hr).padStart(2, '0')}h${String(m.date.getMinutes()).padStart(2, '0')})`;
+      }
+      if (isCaps && uScore < 5) {
+        uScore += 4.2;
+        category = category || 'caps';
+        reason = reason || '📢 Tout en MAJUSCULES';
+      }
+      if (distinctEmojis >= 3 || (m.emojis?.length || 0) >= 4) {
+        uScore += 3.8 + distinctEmojis * 0.5;
+        category = category || 'emoji';
+        reason = reason || `🎭 Pluie d’emojis (${m.emojis.length})`;
+      }
+      if (hapaxCount >= 2 && words.length >= 4) {
+        uScore += 3.5 + Math.min(3, hapaxCount * 0.8);
+        category = category || 'rare';
+        reason = reason || '🦄 Vocabulaire rarissime';
+      }
+      if (wildPunct) {
+        uScore += 2.6;
+        category = category || 'punct';
+        reason = reason || '⁉️ Intensité maximale';
+      }
+      if (m.isPoll) {
+        uScore += 4;
+        category = category || 'poll';
+        reason = reason || '🗳️ Sondage improvisé';
+      }
+
+      if (uScore >= 3.5) {
+        unusualCandidates.push({
+          msgIdx: m.index,
+          author: m.author,
+          text: m.text,
+          date: m.date,
+          score: Number(uScore.toFixed(1)),
+          category,
+          reason
+        });
+      }
+    }
+  }
+
+  const pickSpread = (list, limit = 30) => {
+    const sorted = [...list].sort((a, b) => b.score - a.score);
+    const out = [];
+    for (const item of sorted) {
+      if (out.length >= limit) break;
+      if (out.some((x) => Math.abs(x.msgIdx - item.msgIdx) <= 4)) continue;
+      out.push(item);
+    }
+    return out;
+  };
+
+  return {
+    funny: pickSpread(funnyCandidates, 30),
+    unusual: pickSpread(unusualCandidates, 30)
+  };
+}
+
+function shuffleArray(arr) {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function buildQuizPools({
   userMessages,
   participantStats,
   mostMessagesDay,
@@ -1193,87 +1437,122 @@ function buildLocalQuizBank({
   burstLeader,
   peakHourIdx
 }) {
-  if (participantStats.length < 2) return [];
+  if (participantStats.length < 2) return { quotes: [], stats: [] };
   const names = participantStats.map((p) => p.name);
-  const questions = [];
 
-  // 1-4: "Qui a dit ça ?" distinctive quotes
-  const quoteCandidates = userMessages
-    .filter((m) => !m.isDeleted && !m.mediaType && m.text.length >= 22 && m.text.length <= 150 && !m.urls.length)
-    .sort((a, b) => (b.emojis.length + (b.text.includes('?') ? 1 : 0)) - (a.emojis.length + (a.text.includes('?') ? 1 : 0)) || b.charCount - a.charCount);
+  // Build full pool of distinctive "Qui a dit ça ?" quotes
+  const RE_GENERIC_QUOTE = /^(?:ok+|okay|oui+|non+|mdr+|lol+|ptdr+|merci+|salut|coucou|bonjour|bonne nuit|à demain|carrément|grave|pareil)[!.\s]*$/i;
+  const quotes = [];
 
-  const usedAuthors = new Map();
-  for (const q of quoteCandidates) {
-    if (questions.length >= 4) break;
-    const count = usedAuthors.get(q.author) || 0;
-    if (count >= 2 && participantStats.length >= 2) continue;
-    usedAuthors.set(q.author, count + 1);
-    questions.push({
-      id: `q-quote-${q.index}`,
-      type: 'Qui a dit ça ?',
-      prompt: `« ${q.text} »`,
-      hint: `Envoyé le ${formatDateShort(q.date)}`,
-      options: names,
-      answer: q.author,
-      explanation: `${q.author} a envoyé ce message le ${formatDateTimeShort(q.date)}.`,
-      jumpIdx: q.index
+  for (const m of userMessages) {
+    if (m.isDeleted || m.isSystem || m.isBot || m.mediaType || m.urls.length) continue;
+    const txt = m.text.trim();
+    if (txt.length < 16 || txt.length > 200) continue;
+    if (RE_GENERIC_QUOTE.test(txt)) continue;
+
+    const hr = m.date.getHours();
+    let label = 'Qui a dit ça ?';
+    if (hr >= 0 && hr <= 5) label = `Noctambule (${String(hr).padStart(2, '0')}h${String(m.date.getMinutes()).padStart(2, '0')}) — Qui a écrit ça ?`;
+    else if (txt.includes('?')) label = 'Question mystère — Qui a demandé ça ?';
+    else if ((m.emojis?.length || 0) >= 2) label = 'Message expressif — Qui a lâché ça ?';
+
+    const distractors = participantStats.length > 4
+      ? [m.author, ...shuffleArray(names.filter((n) => n !== m.author)).slice(0, 3)]
+      : names;
+
+    quotes.push({
+      id: `q-quote-${m.index}`,
+      kind: 'quote',
+      author: m.author,
+      type: label,
+      prompt: `« ${txt} »`,
+      hint: `Envoyé le ${formatDateShort(m.date)}`,
+      options: shuffleArray(distractors),
+      answer: m.author,
+      explanation: `${m.author} a envoyé ce message le ${formatDateTimeShort(m.date)}.`,
+      jumpIdx: m.index
     });
   }
 
+  // Fallback shorter quotes if conversation is very sparse
+  if (quotes.length < 10) {
+    for (const m of userMessages) {
+      if (m.isDeleted || m.isSystem || m.isBot || m.urls.length) continue;
+      const txt = m.text.trim();
+      const id = `q-quote-${m.index}`;
+      if (txt.length >= 8 && txt.length <= 220 && !quotes.some((q) => q.id === id)) {
+        quotes.push({
+          id,
+          kind: 'quote',
+          author: m.author,
+          type: 'Qui a dit ça ?',
+          prompt: `« ${txt} »`,
+          hint: `Envoyé le ${formatDateShort(m.date)}`,
+          options: names.slice(0, 4),
+          answer: m.author,
+          explanation: `${m.author} a envoyé ce message le ${formatDateTimeShort(m.date)}.`,
+          jumpIdx: m.index
+        });
+      }
+    }
+  }
+
+  const stats = [];
   if (starterLeader) {
-    questions.push({
+    stats.push({
       id: 'q-starter',
+      kind: 'stat',
       type: 'Statistique',
       prompt: 'Qui démarre le plus souvent les conversations après une pause ?',
       hint: 'Basé sur le pourcentage d’initiatives',
-      options: names,
+      options: names.slice(0, 4),
       answer: starterLeader.name,
       explanation: `${starterLeader.name} lance ${starterLeader.starterPct}% des sessions (${starterLeader.starterCount} fois).`
     });
   }
-
   if (fastestAvgLeader) {
-    questions.push({
+    stats.push({
       id: 'q-fast',
+      kind: 'stat',
       type: 'Réactivité',
       prompt: 'Qui a le temps de réponse moyen le plus rapide ?',
       hint: 'Dans les échanges actifs (<12h)',
-      options: names,
+      options: names.slice(0, 4),
       answer: fastestAvgLeader.name,
       explanation: `${fastestAvgLeader.name} répond en moyenne en ${formatDuration(fastestAvgLeader.avgReplyMs)}.`
     });
   }
-
   if (memeLeader && memeLeader.memes > 0) {
-    questions.push({
+    stats.push({
       id: 'q-memes',
+      kind: 'stat',
       type: 'Médias & Mèmes',
       prompt: 'Qui envoie le plus de mèmes, stickers et GIFs ?',
       hint: 'Le fournisseur officiel d’humour',
-      options: names,
+      options: names.slice(0, 4),
       answer: memeLeader.name,
       explanation: `${memeLeader.name} totalise ${memeLeader.memes} mèmes/stickers/GIFs.`
     });
   }
-
   if (burstLeader) {
-    questions.push({
+    stats.push({
       id: 'q-burst',
+      kind: 'stat',
       type: 'Habitude',
       prompt: `Qui détient le record du plus gros double-texting (${burstLeader.maxBurst} messages d’affilée) ?`,
       hint: 'Messages envoyés avant toute réponse',
-      options: names,
+      options: names.slice(0, 4),
       answer: burstLeader.name,
       explanation: `${burstLeader.name} a enchaîné ${burstLeader.maxBurst} messages consécutifs sans attendre de réponse.`
     });
   }
-
   if (mostMessagesDay) {
     const topDay = mostMessagesDay.count;
     const opts = [topDay, Math.max(5, Math.round(topDay * 0.6)), Math.round(topDay * 1.45), Math.max(3, Math.round(topDay * 0.35))]
       .map((v) => `${v} messages`);
-    questions.push({
+    stats.push({
       id: 'q-record-day',
+      kind: 'stat',
       type: 'Record',
       prompt: `Combien de messages ont été échangés lors de votre journée record (${mostMessagesDay.dateKey}) ?`,
       hint: 'Votre journée la plus bavarde',
@@ -1283,20 +1562,19 @@ function buildLocalQuizBank({
       jumpIdx: mostMessagesDay.firstMsgIdx
     });
   }
-
   if (longestPause) {
-    questions.push({
+    stats.push({
       id: 'q-pause-break',
+      kind: 'stat',
       type: 'Silence',
       prompt: `Qui a brisé votre plus longue pause (${formatDuration(longestPause.durationMs)}) ?`,
       hint: `Le ${formatDateShort(longestPause.endDate)}`,
-      options: names,
+      options: names.slice(0, 4),
       answer: longestPause.brokeBy,
       explanation: `${longestPause.brokeBy} a relancé la discussion après ${formatDuration(longestPause.durationMs)} de silence.`,
       jumpIdx: longestPause.msgIdx
     });
   }
-
   if (bestContinuous) {
     const hourStr = `${String(peakHourIdx).padStart(2, '0')}h00`;
     const altHours = [
@@ -1305,8 +1583,9 @@ function buildLocalQuizBank({
       `${String((peakHourIdx + 11) % 24).padStart(2, '0')}h00`,
       `${String((peakHourIdx + 17) % 24).padStart(2, '0')}h00`
     ];
-    questions.push({
+    stats.push({
       id: 'q-peak-hour',
+      kind: 'stat',
       type: 'Chronotype',
       prompt: 'À quelle heure de la journée échangez-vous le plus de messages ?',
       hint: 'Votre créneau horaire pic',
@@ -1316,5 +1595,72 @@ function buildLocalQuizBank({
     });
   }
 
-  return questions.slice(0, 10);
+  return { quotes, stats };
+}
+
+/**
+ * Generate a fresh randomized quiz round (~90% "Qui a dit ça ?" quotes)
+ * avoiding previously seen questions until the pool cycles.
+ */
+export function generateQuizRound(analytics, { count = 10, seenIds = new Set(), excludeIds = new Set(), quoteRatio = 0.9 } = {}) {
+  const pools = analytics?.quizPools;
+  if (!pools) return { questions: [], cycled: false, remainingUnseen: 0 };
+
+  const allQuotes = pools.quotes || [];
+  const allStats = pools.stats || [];
+  if (!allQuotes.length && !allStats.length) {
+    return { questions: [], cycled: false, remainingUnseen: 0 };
+  }
+
+  let cycled = false;
+  let unseenQuotes = allQuotes.filter((q) => !seenIds.has(q.id) && !excludeIds.has(q.id));
+  if (unseenQuotes.length < Math.min(allQuotes.length, Math.round(count * quoteRatio))) {
+    const extra = allQuotes.filter((q) => !excludeIds.has(q.id));
+    if (extra.length > unseenQuotes.length) {
+      unseenQuotes = extra;
+      cycled = true;
+    } else if (unseenQuotes.length === 0) {
+      unseenQuotes = allQuotes;
+      cycled = true;
+    }
+  }
+
+  const statQuota = allStats.length > 0 ? Math.max(0, Math.min(1, count - Math.round(count * quoteRatio))) : 0;
+  let unseenStats = allStats.filter((s) => !seenIds.has(s.id) && !excludeIds.has(s.id));
+  if (!unseenStats.length) unseenStats = allStats.filter((s) => !excludeIds.has(s.id));
+  if (!unseenStats.length) unseenStats = allStats;
+
+  const pickedStats = statQuota > 0 ? shuffleArray(unseenStats).slice(0, statQuota) : [];
+  const quoteTarget = Math.min(allQuotes.length, count - pickedStats.length);
+
+  // Balance quotes across authors while remaining random
+  const shuffledQuotes = shuffleArray(unseenQuotes);
+  const pickedQuotes = [];
+  const authorCounts = new Map();
+  const maxPerAuthor = Math.max(2, Math.ceil(quoteTarget / Math.max(2, new Set(allQuotes.map((q) => q.author)).size)));
+
+  for (const q of shuffledQuotes) {
+    if (pickedQuotes.length >= quoteTarget) break;
+    const c = authorCounts.get(q.author) || 0;
+    if (c >= maxPerAuthor) continue;
+    pickedQuotes.push({ ...q, options: shuffleArray(q.options) });
+    authorCounts.set(q.author, c + 1);
+  }
+  if (pickedQuotes.length < quoteTarget) {
+    for (const q of shuffledQuotes) {
+      if (pickedQuotes.length >= quoteTarget) break;
+      if (pickedQuotes.some((p) => p.id === q.id)) continue;
+      pickedQuotes.push({ ...q, options: shuffleArray(q.options) });
+    }
+  }
+
+  const combined = shuffleArray([...pickedQuotes, ...pickedStats]);
+  const usedIds = new Set([...seenIds, ...combined.map((q) => q.id)]);
+  const remainingUnseen = allQuotes.filter((q) => !usedIds.has(q.id)).length;
+
+  return {
+    questions: combined,
+    cycled,
+    remainingUnseen
+  };
 }

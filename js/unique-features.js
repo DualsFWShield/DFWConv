@@ -6,25 +6,60 @@
  * 4. Quiz Interactif "Qui a dit ça ?" (Local + Questions IA)
  */
 
-import { formatDuration, formatNumber, formatDateShort } from './analytics.js';
+import { formatDuration, formatNumber, formatDateShort, generateQuizRound } from './analytics.js';
 import { renderDualPulseChart, renderRadarChart } from './charts.js';
 import { escapeHtml } from './chat-ui.js';
 
 export function createLabView(container, { shell, onJumpToMessage } = {}) {
+  const initialSub = new URLSearchParams(window.location.search).get('sub');
+  const validSubs = new Set(['pulse', 'dna', 'wrapped', 'quiz']);
   const state = {
     parsed: null,
     analytics: null,
-    subTab: 'pulse', // pulse | dna | wrapped | quiz
+    subTab: validSubs.has(initialSub) ? initialSub : 'pulse',
     selectedEraIdx: 0,
     wrappedSlide: 0,
     wrappedFormat: 'story', // story (9:16) | square (1:1)
     wrappedAnon: false,
     quizQuestions: [],
+    quizSeenIds: new Set(),
+    quizLastRoundIds: new Set(),
+    quizRoundNum: 1,
+    quizRemainingUnseen: 0,
+    quizIsAiMode: false,
     quizIdx: 0,
     quizScore: 0,
     quizStreak: 0,
     quizAnswered: null
   };
+
+  function loadNextQuizRound({ resetSeen = false } = {}) {
+    if (!state.analytics) return;
+    if (resetSeen) {
+      state.quizSeenIds.clear();
+      state.quizLastRoundIds.clear();
+      state.quizRoundNum = 0;
+    }
+    const res = generateQuizRound(state.analytics, {
+      count: 10,
+      seenIds: state.quizSeenIds,
+      excludeIds: state.quizLastRoundIds,
+      quoteRatio: 0.9
+    });
+    if (res.cycled) {
+      state.quizSeenIds.clear();
+    }
+    state.quizQuestions = res.questions;
+    state.quizLastRoundIds = new Set(res.questions.map((q) => q.id));
+    res.questions.forEach((q) => state.quizSeenIds.add(q.id));
+    state.quizRoundNum = (resetSeen ? 1 : state.quizRoundNum + 1);
+    state.quizRemainingUnseen = res.remainingUnseen;
+    state.quizIsAiMode = false;
+    state.quizIdx = 0;
+    state.quizScore = 0;
+    state.quizStreak = 0;
+    state.quizAnswered = null;
+  }
 
   function getDisplayAuthor(name) {
     if (!state.wrappedAnon || !state.analytics) return name;
@@ -344,7 +379,9 @@ export function createLabView(container, { shell, onJumpToMessage } = {}) {
                   </div>
                 </div>
                 <p class="conv-muted-sm">${escapeHtml(prof.tagline)}</p>
+                ${prof.secondaryArchetype ? `<div class="conv-muted-xs">Trait secondaire : ${prof.secondaryArchetype.badge} ${escapeHtml(prof.secondaryArchetype.archetype)}</div>` : ''}
                 <div class="conv-dna-pills">
+                  ${prof.trophies.map((t) => `<span class="dfws-badge dfws-badge--accent">${escapeHtml(t)}</span>`).join('')}
                   ${dna.axes.map((ax, i) => `<span class="dfws-badge">${ax} : ${prof.scores[i]}</span>`).join('')}
                 </div>
               </article>
@@ -449,26 +486,31 @@ export function createLabView(container, { shell, onJumpToMessage } = {}) {
 
     const finished = state.quizIdx >= qs.length;
     const q = qs[state.quizIdx];
+    const totalQuotesPool = state.analytics?.quizPools?.quotes?.length || 0;
 
     mount.innerHTML = `
       <section class="dfws-card">
         <div class="dfws-card-header">
           <div>
-            <span class="dfws-card-eyebrow">Jeu Interactif · Local ou Généré par IA</span>
+            <span class="dfws-card-eyebrow">${state.quizIsAiMode ? 'Quiz généré par IA' : `Manche #${state.quizRoundNum} · ${totalQuotesPool} citations disponibles`}</span>
             <h2 class="dfws-card-title">Quiz « Qui a dit ça ? »</h2>
           </div>
           <div class="conv-row">
             <span class="dfws-badge dfws-badge--accent">Score : ${state.quizScore} / ${qs.length}</span>
             ${state.quizStreak > 1 ? `<span class="dfws-badge dfws-badge--success">🔥 Série ${state.quizStreak}</span>` : ''}
+            <button type="button" class="dfws-btn dfws-btn--secondary dfws-btn--sm" id="conv-quiz-reroll" title="Tirer une toute nouvelle série de questions">🎲 Reroll</button>
           </div>
         </div>
         <div class="dfws-card-body conv-stack">
           ${finished ? `
             <div class="conv-quiz-end">
-              <h3>Partie terminée !</h3>
+              <h3>Manche terminée !</h3>
               <p class="conv-quiz-final-score">${state.quizScore} / ${qs.length}</p>
-              <p class="conv-muted-sm">${state.quizScore >= qs.length * 0.7 ? 'Mémoire d’éléphant ! Vous connaissez cette conversation sur le bout des doigts.' : 'Pas mal ! Un petit tour dans le chat pour réviser les meilleurs moments ?'}</p>
-              <button type="button" class="dfws-btn dfws-btn--primary" id="conv-quiz-restart">↻ Rejouer le quiz</button>
+              <p class="conv-muted-sm">${state.quizScore >= qs.length * 0.7 ? 'Mémoire d’éléphant ! Vous connaissez cette conversation sur le bout des doigts.' : 'Pas mal ! Tentez une nouvelle manche pour d’autres citations inédites.'}</p>
+              <div class="conv-row">
+                <button type="button" class="dfws-btn dfws-btn--primary" id="conv-quiz-reroll-end">🎲 Nouveau quiz (Reroll)</button>
+                <button type="button" class="dfws-btn dfws-btn--secondary" id="conv-quiz-restart">↻ Rejouer cette manche</button>
+              </div>
             </div>
           ` : `
             <div class="conv-quiz-card">
@@ -521,6 +563,14 @@ export function createLabView(container, { shell, onJumpToMessage } = {}) {
       state.quizAnswered = null;
       renderQuizTab(mount);
     });
+
+    const handleReroll = () => {
+      loadNextQuizRound({ resetSeen: false });
+      renderQuizTab(mount);
+      shell?.toast(`Nouveau tirage : manche #${state.quizRoundNum} !`, { type: 'info', duration: 1800 });
+    };
+    mount.querySelector('#conv-quiz-reroll')?.addEventListener('click', handleReroll);
+    mount.querySelector('#conv-quiz-reroll-end')?.addEventListener('click', handleReroll);
 
     mount.querySelector('#conv-quiz-restart')?.addEventListener('click', () => {
       state.quizIdx = 0;
@@ -589,11 +639,7 @@ export function createLabView(container, { shell, onJumpToMessage } = {}) {
     state.analytics = analytics;
     state.selectedEraIdx = 0;
     state.wrappedSlide = 0;
-    state.quizQuestions = (analytics?.quizBank || []).slice();
-    state.quizIdx = 0;
-    state.quizScore = 0;
-    state.quizStreak = 0;
-    state.quizAnswered = null;
+    loadNextQuizRound({ resetSeen: true });
     render();
   }
 
@@ -610,6 +656,7 @@ export function createLabView(container, { shell, onJumpToMessage } = {}) {
       isAi: true,
       jumpIdx: null
     }));
+    state.quizIsAiMode = true;
     state.quizIdx = 0;
     state.quizScore = 0;
     state.quizStreak = 0;
